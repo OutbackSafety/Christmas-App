@@ -1,0 +1,10 @@
+{
+  "appId": "au.com.outbacksafety.rooxmas",
+  "appName": "Roo Xmas",
+  "webDir": "www",
+  "server": {
+    "url": "https://outbacksafety.github.io/Christmas-App/#t=8f811a73-2da6-470f-8cf6-8e8b1869c809",
+    "androidScheme": "https"
+  },
+  "android": { "backgroundColor": "#163a2b" }
+}
