@@ -436,27 +436,45 @@ function put(kind,id,data){ // write-through: local first, then Supabase (queued
   queue.push(row);LSset("roo-queue",queue);flush();
 }
 function del(kind,id){const r=rows.get(key(kind,id));if(!r)return;const row={...r,deleted:true,updated_by:S.me,updated_at:new Date().toISOString()};rows.set(key(kind,id),row);rebuild();queue.push(row);LSset("roo-queue",queue);flush()}
-function applyRemote(r){const k=key(r.kind,r.id),cur=rows.get(k);if(cur&&cur.updated_at>r.updated_at)return;rows.set(k,r);}
-async function seedIfEmpty(){
+function applyRemote(r){rows.set(key(r.kind,r.id),r);}
+function overlayQueue(){queue.forEach(q=>{const cur=rows.get(key(q.kind,q.id));if(!cur||cur.updated_at<q.updated_at)rows.set(key(q.kind,q.id),q)})}
+async function seedIfEmpty(){ // only ever called after a successful read that returned nothing
   if(rows.size) return;
   SEED.forEach(ev=>put("event",ev.id,ev));SEED_IDEAS.forEach(i=>put("idea",i.id,i));SEED_BOOK.forEach(b=>put("booking",b.id,b));
   Object.entries(SEED_PACK).forEach(([who,items])=>put("pack",who,{items:items.map(t=>({t,done:false}))}));
 }
+let channel=null, refreshing=false;
+async function refresh(){ // database is the source of truth; only unsent local edits sit on top
+  if(!sb||refreshing) return; refreshing=true;
+  try{
+    const {data,error}=await sb.from("trip_items").select("*").eq("trip_id",TRIP);
+    if(error){setStatus("Offline · showing saved copy","off");return}
+    rows.clear();data.forEach(applyRemote);overlayQueue();rebuild();
+    if(!data.length&&!queue.length)await seedIfEmpty();
+    showView(currentView());
+    await flush();
+    setStatus(channel&&channel.state==="joined"?"Live":"Synced","ok");
+  }finally{refreshing=false}
+}
+function subscribe(){
+  if(channel){try{sb.removeChannel(channel)}catch(_){}}
+  channel=sb.channel("trip-"+TRIP+"-"+Date.now()).on("postgres_changes",{event:"*",schema:"public",table:"trip_items",filter:"trip_id=eq."+TRIP},p=>{
+    if(p.new){applyRemote(p.new);overlayQueue();rebuild();showView(currentView());}
+  }).subscribe(st=>{if(st==="SUBSCRIBED")setStatus("Live","ok");else if(st==="CLOSED"||st==="CHANNEL_ERROR"||st==="TIMED_OUT")setStatus("Reconnecting…","off")});
+}
 async function connect(){
-  (LS("roo-cache")||[]).forEach(applyRemote);rebuild();
+  (LS("roo-cache")||[]).forEach(applyRemote);overlayQueue();rebuild();
   if(!TRIP){$("#nolink").hidden=false;return}
-  if(!window.supabase||!C.supabaseUrl||C.supabaseUrl.startsWith("PASTE")){setStatus("Not connected","off");if(!rows.size){await seedIfEmpty();showView(currentView())}return}
+  if(!window.supabase||!C.supabaseUrl||C.supabaseUrl.startsWith("PASTE")){setStatus("Not connected","off");return}
   sb=window.supabase.createClient(C.supabaseUrl,C.supabaseAnonKey);
   setStatus("Connecting…");
-  const {data,error}=await sb.from("trip_items").select("*").eq("trip_id",TRIP);
-  if(error){setStatus("Offline · showing saved copy","off")}
-  else{data.forEach(applyRemote);rebuild();await seedIfEmpty();setStatus("Synced","ok");showView(currentView())}
-  await flush();
-  sb.channel("trip-"+TRIP).on("postgres_changes",{event:"*",schema:"public",table:"trip_items",filter:"trip_id=eq."+TRIP},p=>{
-    if(p.new){applyRemote(p.new);rebuild();showView(currentView());}
-  }).subscribe(st=>{if(st==="SUBSCRIBED")setStatus("Live","ok")});
-  addEventListener("online",()=>{setStatus("Back online");flush()});
+  await refresh();
+  subscribe();
+  addEventListener("online",()=>{setStatus("Back online");refresh()});
   addEventListener("offline",()=>setStatus("Offline · will sync","off"));
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){refresh();if(!channel||channel.state!=="joined")subscribe()}});
+  setInterval(()=>{if(document.visibilityState==="visible")refresh()},60000);
+  $("#sync").style.cursor="pointer";$("#sync").title="Tap to refresh";$("#sync").onclick=()=>{setStatus("Refreshing…");refresh()};
 }
 const $=s=>document.querySelector(s);
 const readOnly=()=>S.me==="gp";
