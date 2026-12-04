@@ -437,10 +437,17 @@ let sb=null, queue=LS("roo-queue")||[];
 function setStatus(t,cls){const el=$("#sync");if(!el)return;el.textContent=t;el.className="sync "+(cls||"")}
 async function flush(){
   if(!sb||!navigator.onLine||!queue.length) return;
-  const batch=queue.slice();
-  const {error}=await sb.from("trip_items").upsert(batch,{onConflict:"trip_id,kind,id"});
-  if(error){setStatus("Offline · will sync","off");return}
-  queue=queue.filter(q=>!batch.includes(q));LSset("roo-queue",queue);setStatus("Synced","ok");
+  // One row per item (latest wins) — a batch with the same item twice is rejected by the database.
+  const latest=new Map();queue.forEach(q=>{const cur=latest.get(key(q.kind,q.id));if(!cur||cur.updated_at<=q.updated_at)latest.set(key(q.kind,q.id),q)});
+  const batch=[...latest.values()];
+  let {error}=await sb.from("trip_items").upsert(batch,{onConflict:"trip_id,kind,id"});
+  if(error){ // fall back to one at a time so a single bad row can't block the rest
+    const failed=[];
+    for(const row of batch){const r=await sb.from("trip_items").upsert(row,{onConflict:"trip_id,kind,id"});if(r.error){failed.push(row);console.warn("sync failed",row,r.error.message)}}
+    queue=failed;LSset("roo-queue",queue);
+    if(failed.length){setStatus(`${failed.length} change${failed.length>1?"s":""} not saved · tap to retry`,"off");return}
+  }else{queue=[];LSset("roo-queue",queue)}
+  setStatus("Synced","ok");
 }
 function put(kind,id,data){ // write-through: local first, then Supabase (queued if offline)
   const row={trip_id:TRIP,kind,id,data,deleted:false,updated_by:S.me,updated_at:new Date().toISOString()};
