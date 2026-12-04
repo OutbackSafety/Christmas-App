@@ -422,6 +422,18 @@ function rebuild(){
 }
 function save(){LSset("roo-me",S.me);LSset("roo-city",S.city);LSset("roo-day",S.day)}
 let sb=null, queue=LS("roo-queue")||[];
+// Safety: drop any queued rows that are just untouched copies of the built-in starter itinerary
+// (an older version of the app could queue these while offline and overwrite real edits).
+(function(){
+  const seedJSON=new Map();
+  SEED.forEach(e=>seedJSON.set(key("event",e.id),JSON.stringify(e)));
+  SEED_IDEAS.forEach(i=>seedJSON.set(key("idea",i.id),JSON.stringify(i)));
+  SEED_BOOK.forEach(b=>seedJSON.set(key("booking",b.id),JSON.stringify(b)));
+  Object.entries(SEED_PACK).forEach(([w,items])=>seedJSON.set(key("pack",w),JSON.stringify({items:items.map(t=>({t,done:false}))})));
+  const before=queue.length;
+  queue=queue.filter(q=>seedJSON.get(key(q.kind,q.id))!==JSON.stringify(q.data));
+  if(queue.length!==before)LSset("roo-queue",queue);
+})();
 function setStatus(t,cls){const el=$("#sync");if(!el)return;el.textContent=t;el.className="sync "+(cls||"")}
 async function flush(){
   if(!sb||!navigator.onLine||!queue.length) return;
