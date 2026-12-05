@@ -536,8 +536,16 @@ function renderItin(){
   ct.days.forEach(day=>{const l=dLabel(day);const b=document.createElement("button");b.className="day"+(day===S.day?" on":"");const n=S.events.filter(e=>e.day===day).length;b.innerHTML=`<small>${l.dow}</small><b>${l.n}</b><em>${n} item${n===1?"":"s"}</em>`;b.onclick=()=>{S.day=day;save();renderItin()};d.appendChild(b)});
   $("#dayTitle").textContent=longDate(S.day);
   $("#dayMeta").textContent=`${ct.name} · local time (UTC${ct.tz>=0?"+":""}${ct.tz})`;
-  $("#dayStay").innerHTML=`<span class="stay">🛏 ${esc(ct.stay)}</span>`;
   const list=S.events.filter(e=>e.day===S.day).sort((a,b)=>(a.start||"99").localeCompare(b.start||"99"));
+  const stops=list.filter(e=>e.loc&&e.type!=="flight").map(e=>encodeURIComponent(e.loc+", "+ct.name));
+  let mapBtn="";
+  if(stops.length>=2){
+    const url=`https://www.google.com/maps/dir/?api=1&origin=${stops[0]}&destination=${stops[stops.length-1]}${stops.length>2?`&waypoints=${stops.slice(1,-1).join("|")}`:""}&travelmode=${ct.tz===9.5?"driving":"walking"}`;
+    mapBtn=`<a class="stay" style="text-decoration:none;background:var(--pine);color:#fff" target="_blank" rel="noopener" href="${url}">🗺 Map this day (${stops.length} stops)</a>`;
+  }else if(stops.length===1){
+    mapBtn=`<a class="stay" style="text-decoration:none;background:var(--pine);color:#fff" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${stops[0]}">🗺 Map</a>`;
+  }
+  $("#dayStay").innerHTML=`<span class="stay">🛏 ${esc(ct.stay)}</span> ${mapBtn}`;
   const tl=$("#timeline");tl.innerHTML="";
   if(!list.length){tl.innerHTML=`<div class="empty">Nothing planned yet. ${readOnly()?"":"Add something, or pull an idea across from the Ideas tab."}</div>`;return}
   list.forEach(ev=>{
